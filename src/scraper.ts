@@ -16,11 +16,25 @@ export async function scrapeArticle(): Promise<ScrapeResult> {
 
   const STEP_DELAY_MS = 2000;
   const TYPING_DELAY_MS = 100;
+  let isLoggedIn = false;
 
   try {
     logInfo('Navigating to PressPlay...');
-    await page.goto('https://www.pressplay.cc/');
+    const response = await page.goto('https://www.pressplay.cc/');
     await page.waitForTimeout(STEP_DELAY_MS);
+
+    if (response && response.status() === 429) {
+      throw new Error('PressPlay returned HTTP 429 Too Many Requests (Rate limited)');
+    }
+
+    const isRateLimited = await page.evaluate(() => {
+      const text = document.body?.innerText || '';
+      return text.includes('429') && text.includes('操作太頻繁了');
+    }).catch(() => false);
+
+    if (isRateLimited) {
+      throw new Error('PressPlay returned 429: 操作太頻繁了 (Rate limited)');
+    }
 
     try {
       await page.locator('.popup-main > .pp-news-feed > .pp-news-feed-close-btn > .icon').click({ timeout: 5000 });
@@ -42,6 +56,7 @@ export async function scrapeArticle(): Promise<ScrapeResult> {
     await page.getByRole('button', { name: '登入', exact: true }).click();
 
     await page.waitForURL(/.*pressplay.cc\/.*/);
+    isLoggedIn = true;
     await page.waitForTimeout(STEP_DELAY_MS);
 
     await page.goto('https://www.pressplay.cc/member/learning/projects/CF6DA5CB5BE8C843FE37526843D3E126/articles');
@@ -95,16 +110,18 @@ export async function scrapeArticle(): Promise<ScrapeResult> {
     }
     throw error;
   } finally {
-    try {
-      logInfo('Logging out...');
-      await page.locator('.pp-avatar.pp-avatar-sm').click();
-      await page.waitForTimeout(STEP_DELAY_MS);
+    if (isLoggedIn) {
+      try {
+        logInfo('Logging out...');
+        await page.locator('.pp-avatar.pp-avatar-sm').click({ timeout: 5000 });
+        await page.waitForTimeout(STEP_DELAY_MS);
 
-      await page.getByRole('link', { name: '登出' }).click();
-      await page.waitForTimeout(STEP_DELAY_MS);
-    } catch (logoutError) {
-      logError('Failed to log out:', logoutError);
+        await page.getByRole('link', { name: '登出' }).click({ timeout: 5000 });
+        await page.waitForTimeout(STEP_DELAY_MS);
+      } catch (logoutError) {
+        logError('Failed to log out:', logoutError);
+      }
     }
-    await browser.close();
+    await browser.close().catch(() => {});
   }
 }

@@ -6,6 +6,8 @@ import { summarizeContent } from './summarizer.js';
 import { sendSummaryToLine } from './lineClient.js';
 import { getLocalDateString, logInfo, logError, logDir } from './logger.js';
 
+import { executeWithRetry } from './retry.js';
+
 async function main() {
   try {
     logInfo('--- Starting News Reporter ---');
@@ -51,9 +53,26 @@ async function main() {
       await sendSummaryToLine(summary, null, cachedUrls);
 
     } else {
-      // Normal first run
-      // 2. Scrape the article and capture screenshot
-      const { content, screenshotPath } = await scrapeArticle();
+      // Normal first run with retry mechanism
+      const maxRetries = Number(process.env.SCRAPE_MAX_RETRIES) || 3;
+      const delayMs = Number(process.env.SCRAPE_RETRY_DELAY_MS) || 180000; // default 3 mins
+
+      // 2. Scrape the article and capture screenshot with retry
+      const { content, screenshotPath } = await executeWithRetry(
+        async (attempt) => {
+          logInfo(`Scrape attempt ${attempt}/${maxRetries}...`);
+          return await scrapeArticle();
+        },
+        {
+          maxRetries,
+          delayMs,
+          onRetry: (attempt, error, waitMs) => {
+            const errorMsg = error instanceof Error ? error.message : String(error);
+            logError(`Scrape attempt ${attempt} failed: ${errorMsg}. Waiting ${waitMs / 1000}s before next attempt...`);
+          }
+        }
+      );
+
       if (!content) {
         throw new Error('No article content found.');
       }
