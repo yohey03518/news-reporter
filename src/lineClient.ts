@@ -120,6 +120,23 @@ async function splitImage(filePath: string): Promise<[string, string]> {
   }
 }
 
+export async function sendAlertToFirstUser(text: string): Promise<void> {
+  const userId = config.line.userIds[0];
+  const client = new MessagingApiClient({
+    channelAccessToken: config.line.channelAccessToken,
+  });
+
+  try {
+    await client.pushMessage({
+      to: userId,
+      messages: [{ type: 'text', text }],
+    });
+    logInfo(`Alert sent to user: ${userId}`);
+  } catch (error) {
+    logError(`Failed to send alert to user ${userId}:`, error);
+  }
+}
+
 export async function sendSummaryToLine(
   summary: string, 
   screenshotPath?: string | null,

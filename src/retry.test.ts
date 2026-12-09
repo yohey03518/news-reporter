@@ -69,3 +69,26 @@ test('executeWithRetry exhausts all retries and throws the last error', async ()
 
   assert.strictEqual(calls, 3);
 });
+
+test('executeWithRetry stops immediately when shouldRetry returns false', async () => {
+  let calls = 0;
+  const operation = async () => {
+    calls++;
+    throw new Error('Not retryable');
+  };
+
+  await assert.rejects(
+    async () => {
+      await executeWithRetry(operation, {
+        maxRetries: 3,
+        delayMs: 5,
+        shouldRetry: () => false,
+      });
+    },
+    {
+      message: 'Not retryable',
+    }
+  );
+
+  assert.strictEqual(calls, 1);
+});

@@ -2,6 +2,7 @@ export interface RetryOptions {
   maxRetries?: number;
   delayMs?: number;
   onRetry?: (attempt: number, error: any, delayMs: number) => void | Promise<void>;
+  shouldRetry?: (error: any) => boolean;
 }
 
 export async function executeWithRetry<T>(
@@ -18,7 +19,7 @@ export async function executeWithRetry<T>(
       return await fn(attempt);
     } catch (error) {
       lastError = error;
-      if (attempt >= maxRetries) {
+      if (attempt >= maxRetries || (options.shouldRetry && !options.shouldRetry(error))) {
         break;
       }
       if (options.onRetry) {

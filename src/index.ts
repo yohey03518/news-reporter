@@ -1,7 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { validateConfig } from './config.js';
-import { scrapeArticle } from './scraper.js';
+import { scrapeArticle, FactorAuthRequiredError } from './scraper.js';
 import { summarizeContent } from './summarizer.js';
 import { sendSummaryToLine } from './lineClient.js';
 import { getLocalDateString, logInfo, logError, logDir } from './logger.js';
@@ -66,6 +66,7 @@ async function main() {
         {
           maxRetries,
           delayMs,
+          shouldRetry: (error) => !(error instanceof FactorAuthRequiredError),
           onRetry: (attempt, error, waitMs) => {
             const errorMsg = error instanceof Error ? error.message : String(error);
             logError(`Scrape attempt ${attempt} failed: ${errorMsg}. Waiting ${waitMs / 1000}s before next attempt...`);

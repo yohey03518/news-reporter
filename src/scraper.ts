@@ -1,10 +1,56 @@
 import { chromium, devices, Browser, Page } from 'playwright';
 import { config } from './config.js';
 import { logInfo, logError, logScreenshot } from './logger.js';
+import { sendAlertToFirstUser } from './lineClient.js';
 
 export interface ScrapeResult {
   content: string;
   screenshotPath: string | null;
+}
+
+const AVATAR_SELECTOR = '.pp-avatar.pp-avatar-sm';
+const PROMO_POPUP_SELECTOR = '#ppa-pz-popup-v2, [role="dialog"][aria-modal="true"]';
+const LOGIN_TIMEOUT_MS = 15000;
+const LOGOUT_TIMEOUT_MS = 15000;
+const FACTOR_AUTH_PATH = '/member/factor_auth';
+const STEP_DELAY_MS = 2000;
+
+export class FactorAuthRequiredError extends Error {}
+
+async function dismissPromoPopups(page: Page): Promise<void> {
+  for (const popup of await page.locator(PROMO_POPUP_SELECTOR).all()) {
+    if (!(await popup.isVisible())) {
+      continue;
+    }
+
+    logInfo('Promo popup detected, dismissing...');
+    try {
+      await popup.getByText('下次再說').click({ timeout: 5000 });
+    } catch {
+      logInfo('Popup dismiss button not found, removing popup from DOM.');
+      await popup.evaluate(el => el.remove());
+    }
+  }
+}
+
+async function logout(page: Page): Promise<void> {
+  const avatar = page.locator(AVATAR_SELECTOR);
+  const logoutLink = page.locator('a', { hasText: '登出' });
+
+  try {
+    await dismissPromoPopups(page);
+    await avatar.click({ timeout: 5000 });
+    await page.waitForTimeout(STEP_DELAY_MS);
+    await dismissPromoPopups(page);
+    await logoutLink.first().click({ timeout: 5000 });
+  } catch (clickError) {
+    logError('Logout click blocked, retrying with dispatched click events:', clickError);
+    await avatar.dispatchEvent('click');
+    await page.waitForTimeout(STEP_DELAY_MS);
+    await logoutLink.first().dispatchEvent('click', undefined, { timeout: 5000 });
+  }
+
+  await page.getByRole('button', { name: '登入/註冊' }).waitFor({ state: 'visible', timeout: LOGOUT_TIMEOUT_MS });
 }
 
 export async function scrapeArticle(): Promise<ScrapeResult> {
@@ -14,7 +60,6 @@ export async function scrapeArticle(): Promise<ScrapeResult> {
   const context = await browser.newContext();
   const page: Page = await context.newPage();
 
-  const STEP_DELAY_MS = 2000;
   const TYPING_DELAY_MS = 100;
   let isLoggedIn = false;
 
@@ -55,13 +100,22 @@ export async function scrapeArticle(): Promise<ScrapeResult> {
 
     await page.getByRole('button', { name: '登入', exact: true }).click();
 
-    await page.waitForURL(/.*pressplay.cc\/.*/);
+    try {
+      await page.locator(AVATAR_SELECTOR).waitFor({ state: 'visible', timeout: LOGIN_TIMEOUT_MS });
+    } catch {
+      if (page.url().includes(FACTOR_AUTH_PATH)) {
+        await sendAlertToFirstUser(`[News Reporter] PressPlay 登入需要額外驗證 (${FACTOR_AUTH_PATH})，自動登入無法繼續，請手動處理。\n${page.url()}`);
+        throw new FactorAuthRequiredError(`Login blocked by factor auth page (current URL: ${page.url()})`);
+      }
+      throw new Error(`Login failed: avatar not visible ${LOGIN_TIMEOUT_MS / 1000}s after submitting credentials (current URL: ${page.url()})`);
+    }
     isLoggedIn = true;
+    logInfo('Login verified.');
     await page.waitForTimeout(STEP_DELAY_MS);
 
     await page.goto('https://www.pressplay.cc/member/learning/projects/CF6DA5CB5BE8C843FE37526843D3E126/articles');
-    await page.waitForURL(/.*pressplay.cc\/.*/);
     await page.waitForTimeout(STEP_DELAY_MS);
+    await dismissPromoPopups(page);
 
     const targetLink = page.locator('.article-card').getByRole('link').nth(0);
     const linkDetails = await targetLink.evaluate((el: HTMLAnchorElement) => ({
@@ -71,6 +125,7 @@ export async function scrapeArticle(): Promise<ScrapeResult> {
     }));
     logInfo('Clicking on element with details:', linkDetails);
 
+    await dismissPromoPopups(page);
     await targetLink.click();
     await page.waitForTimeout(STEP_DELAY_MS);
 
@@ -113,13 +168,13 @@ export async function scrapeArticle(): Promise<ScrapeResult> {
     if (isLoggedIn) {
       try {
         logInfo('Logging out...');
-        await page.locator('.pp-avatar.pp-avatar-sm').click({ timeout: 5000 });
-        await page.waitForTimeout(STEP_DELAY_MS);
-
-        await page.getByRole('link', { name: '登出' }).click({ timeout: 5000 });
-        await page.waitForTimeout(STEP_DELAY_MS);
+        await logout(page);
+        logInfo('Logout verified.');
       } catch (logoutError) {
         logError('Failed to log out:', logoutError);
+        await logScreenshot(page, 'error-logout');
+        const reason = logoutError instanceof Error ? logoutError.message : String(logoutError);
+        await sendAlertToFirstUser(`[News Reporter] PressPlay 登出失敗，帳號可能仍處於登入狀態，請手動檢查。\n${reason}`);
       }
     }
     await browser.close().catch(() => {});
