@@ -14,6 +14,7 @@ const LOGIN_TIMEOUT_MS = 15000;
 const LOGOUT_TIMEOUT_MS = 15000;
 const FACTOR_AUTH_PATH = '/member/factor_auth';
 const STEP_DELAY_MS = 2000;
+const ARTICLE_CARD_SELECTOR = '.article-card:not([data-card="last-reading"])';
 
 export class FactorAuthRequiredError extends Error {}
 
@@ -117,7 +118,7 @@ export async function scrapeArticle(): Promise<ScrapeResult> {
     await page.waitForTimeout(STEP_DELAY_MS);
     await dismissPromoPopups(page);
 
-    const targetLink = page.locator('.article-card').getByRole('link').nth(0);
+    const targetLink = page.locator(ARTICLE_CARD_SELECTOR).first().locator('.article-card-header');
     const linkDetails = await targetLink.evaluate((el: HTMLAnchorElement) => ({
       href: el.href,
       outerHTML: el.outerHTML,
